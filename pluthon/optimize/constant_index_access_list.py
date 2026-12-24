@@ -16,8 +16,9 @@ class IndexAccessOptimizer(NodeTransformer):
     """
 
     def visit_IndexAccessList(self, node: IndexAccessList):
-        if isinstance(node.i, Integer):
-            return ConstantIndexAccessList(node.l, node.i.x)
+        # negative constant indices fail at runtime, they are left as is
+        if isinstance(node.i, Integer) and node.i.x >= 0:
+            return ConstantIndexAccessList(node.lst, node.i.x)
         return node
 
     def visit_NthField(self, node: NthField):
@@ -26,6 +27,6 @@ class IndexAccessOptimizer(NodeTransformer):
         return node
 
     def visit_IndexAccessListFast(self, node: IndexAccessListFast):
-        if isinstance(node.i, Integer):
-            return ConstantIndexAccessListFast(node.l, node.i.x)
+        if isinstance(node.i, Integer) and node.i.x >= 0:
+            return ConstantIndexAccessListFast(node.lst, node.i.x)
         return node

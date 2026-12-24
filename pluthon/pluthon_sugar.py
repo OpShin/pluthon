@@ -177,6 +177,13 @@ def wrap_builtin_unop_force_force(u: uplc_ast.BuiltInFun):
     return wrapped
 
 
+def wrap_builtin_quadop(u: uplc_ast.BuiltInFun):
+    def wrapped(w: AST, x: AST, y: AST, z: AST):
+        return Apply(BuiltIn(u), w, x, y, z)
+
+    return wrapped
+
+
 def wrap_builtin_hexop_force(u: uplc_ast.BuiltInFun):
     def wrapped(d: AST, v: AST, w: AST, x: AST, y: AST, z: AST):
         return Apply(Force(BuiltIn(u)), d, v, w, x, y, z)
@@ -283,6 +290,32 @@ Bls12_381_G2_Equal = wrap_builtin_binop(uplc_ast.BuiltInFun.Bls12_381_G2_Equal)
 Bls12_381_MillerLoop = wrap_builtin_binop(uplc_ast.BuiltInFun.Bls12_381_MillerLoop)
 Bls12_381_MulMlResult = wrap_builtin_binop(uplc_ast.BuiltInFun.Bls12_381_MulMlResult)
 Bls12_381_FinalVerify = wrap_builtin_binop(uplc_ast.BuiltInFun.Bls12_381_FinalVerify)
+# Batch 6 (available from protocol version 11 in all Plutus versions)
+ExpModInteger = wrap_builtin_ternop(uplc_ast.BuiltInFun.ExpModInteger)
+# named BuiltinDropList because the DropList pattern (list, n, empty_list) predates the builtin
+BuiltinDropList = wrap_builtin_binop_force(uplc_ast.BuiltInFun.DropList)
+LengthOfArray = wrap_builtin_unop_force(uplc_ast.BuiltInFun.LengthOfArray)
+ListToArray = wrap_builtin_unop_force(uplc_ast.BuiltInFun.ListToArray)
+IndexArray = wrap_builtin_binop_force(uplc_ast.BuiltInFun.IndexArray)
+Bls12_381_G1_MultiScalarMul = wrap_builtin_binop(
+    uplc_ast.BuiltInFun.Bls12_381_G1_MultiScalarMul
+)
+Bls12_381_G2_MultiScalarMul = wrap_builtin_binop(
+    uplc_ast.BuiltInFun.Bls12_381_G2_MultiScalarMul
+)
+InsertCoin = wrap_builtin_quadop(uplc_ast.BuiltInFun.InsertCoin)
+LookupCoin = wrap_builtin_ternop(uplc_ast.BuiltInFun.LookupCoin)
+UnionValue = wrap_builtin_binop(uplc_ast.BuiltInFun.UnionValue)
+ValueContains = wrap_builtin_binop(uplc_ast.BuiltInFun.ValueContains)
+ValueData = wrap_builtin_unop(uplc_ast.BuiltInFun.ValueData)
+UnValueData = wrap_builtin_unop(uplc_ast.BuiltInFun.UnValueData)
+ScaleValue = wrap_builtin_binop(uplc_ast.BuiltInFun.ScaleValue)
+# Batch 7 (available from protocol version 12)
+MultiIndexArray = wrap_builtin_binop_force(uplc_ast.BuiltInFun.MultiIndexArray)
+Policies = wrap_builtin_unop(uplc_ast.BuiltInFun.Policies)
+AssetCount = wrap_builtin_unop(uplc_ast.BuiltInFun.AssetCount)
+KeepPolicies = wrap_builtin_binop(uplc_ast.BuiltInFun.KeepPolicies)
+DropPolicies = wrap_builtin_binop(uplc_ast.BuiltInFun.DropPolicies)
 
 # Generic Utils
 
@@ -549,18 +582,9 @@ def _NthConstantIndexAccessList(i: int):
         else:
 
             def compose(self):
-                return _NthConstantIndexAccessList(i - 1)(
-                    Apply(
-                        PLambda(
-                            ["xs"],
-                            IteNullList(
-                                PVar("xs"),
-                                TraceError("IndexError"),
-                                TailList(PVar("xs")),
-                            ),
-                        ),
-                        self.lst,
-                    )
+                # dropList returns the empty list if the list is too short
+                return _NthConstantIndexAccessList(0)(
+                    BuiltinDropList(Integer(i), self.lst)
                 )
 
         ConstantIndexAccessListPattern = type(
@@ -597,7 +621,8 @@ def _NthConstantIndexAccessListFast(i: int):
         else:
 
             def compose(self):
-                return _NthConstantIndexAccessListFast(i - 1)(TailList(self.lst))
+                # cheaper than a chain of tailList from index 1 on
+                return HeadList(BuiltinDropList(Integer(i), self.lst))
 
         ConstantIndexAccessListPatternFast = type(
             f"ConstantIndexAccessListPatternFast_{i}",
@@ -621,28 +646,20 @@ def ConstantIndexAccessListFast(lst: AST, i: int):
 
 @dataclass
 class IndexAccessList(Pattern):
+    """Element at index i of the list, traces IndexError if i is negative or too large"""
+
     lst: AST
     i: AST
 
     def compose(self):
         return Apply(
-            RecFun(
-                PLambda(
-                    ["f", "i", "xs"],
-                    IteNullList(
-                        PVar("xs"),
-                        TraceError("IndexError"),
-                        Ite(
-                            EqualsInteger(PVar("i"), Integer(0)),
-                            HeadList(PVar("xs")),
-                            Apply(
-                                PVar("f"),
-                                PVar("f"),
-                                SubtractInteger(PVar("i"), Integer(1)),
-                                TailList(PVar("xs")),
-                            ),
-                        ),
-                    ),
+            PLambda(
+                ["i", "xs"],
+                Ite(
+                    LessThanInteger(PVar("i"), Integer(0)),
+                    TraceError("IndexError"),
+                    # dropList returns the empty list if the list is too short
+                    ConstantIndexAccessList(BuiltinDropList(PVar("i"), PVar("xs")), 0),
                 ),
             ),
             self.i,
@@ -659,52 +676,22 @@ def n_times_taillist(a: AST, n: int):
 
 def IndexAccessListFast(step_size: int = 5):
     """
-    Construct a pattern for step-size skip access
+    Construct a pattern for fast index access (fails if i is negative or too large).
+    Uses the dropList builtin, step_size is kept for backwards compatibility and ignored.
     """
 
     def compose(self):
         return Apply(
-            PLet(
-                [
-                    (
-                        "step_access",
-                        RecFun(
-                            PLambda(
-                                ["f", "i", "xs"],
-                                Ite(
-                                    EqualsInteger(PVar("i"), Integer(0)),
-                                    HeadList(PVar("xs")),
-                                    Apply(
-                                        PVar("f"),
-                                        PVar("f"),
-                                        SubtractInteger(PVar("i"), Integer(1)),
-                                        TailList(PVar("xs")),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        "skip_access",
-                        RecFun(
-                            PLambda(
-                                ["f", "i", "xs"],
-                                Ite(
-                                    LessThanInteger(PVar("i"), Integer(step_size)),
-                                    Apply(PVar("step_access"), PVar("i"), PVar("xs")),
-                                    Apply(
-                                        PVar("f"),
-                                        PVar("f"),
-                                        SubtractInteger(PVar("i"), Integer(step_size)),
-                                        n_times_taillist(PVar("xs"), step_size),
-                                    ),
-                                ),
-                            )
-                        ),
-                    ),
-                ],
-                Apply(PVar("skip_access"), self.i, self.lst),
-            )
+            PLambda(
+                ["i", "xs"],
+                Ite(
+                    LessThanInteger(PVar("i"), Integer(0)),
+                    Apply(Error(), Unit()),
+                    HeadList(BuiltinDropList(PVar("i"), PVar("xs"))),
+                ),
+            ),
+            self.i,
+            self.lst,
         )
 
     def assign_vars(self, lst: AST, i: AST):
