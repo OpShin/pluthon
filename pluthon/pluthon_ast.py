@@ -79,6 +79,33 @@ class Apply(AST):
 
 
 @dataclass
+class Case(AST):
+    """
+    Case distinction on constr values and, from protocol version 11 (PlutusV3), builtin values:
+    - lists: branches (cons, nil), cons is applied to head and tail; with only the cons branch, empty lists fail
+    - pairs: a single branch, applied to the first and second component
+    - bools: (false, true), integers: one branch per value, unit: one branch
+    Only the selected branch is evaluated.
+    """
+
+    scrutinee: AST
+    branches: typing.List[AST]
+
+    def __init__(self, scrutinee: AST, *branches: AST) -> None:
+        super().__init__()
+        self.scrutinee = scrutinee
+        self.branches = branches
+
+    def compile(self):
+        return uplc_ast.Case(
+            self.scrutinee.compile(), [b.compile() for b in self.branches]
+        )
+
+    def dumps(self) -> str:
+        return f"(case {self.scrutinee.dumps()} {' '.join(b.dumps() for b in self.branches)})"
+
+
+@dataclass
 class Force(AST):
     x: AST
 
