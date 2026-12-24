@@ -8,7 +8,7 @@ from graphlib import TopologicalSorter
 from ordered_set import OrderedSet
 
 from .. import PVar, PLambda, PLet, Ite
-from ..pluthon_ast import Pattern, Program, Apply, Force, Delay, Var, Lambda
+from ..pluthon_ast import Pattern, Program, Apply, Case, Force, Delay, Var, Lambda
 from ..util import NodeTransformer, NodeVisitor, iter_fields
 
 
@@ -35,6 +35,16 @@ class ConditionallyEvaluatedVariableCollector(NodeVisitor):
         self.conditionally_evaluated_variables.update(
             else_branch_evaluated_variables_collector.evaluated_variables
         )
+
+    def visit_Case(self, node: Case):
+        self.visit(node.scrutinee)
+        # only one of the branches is evaluated
+        for branch in node.branches:
+            evaluated_variables_collector = EvaluatedVariableCollector()
+            evaluated_variables_collector.visit(branch)
+            self.conditionally_evaluated_variables.update(
+                evaluated_variables_collector.evaluated_variables
+            )
 
     def visit_Delay(self, node: Delay):
         evaluated_variables_collector = EvaluatedVariableCollector()

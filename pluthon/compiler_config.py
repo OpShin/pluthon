@@ -14,7 +14,12 @@ class CompilationConfig(uplc_compiler_config.CompilationConfig):
         self, other: Optional["CompilationConfig"] = None, **kwargs
     ) -> "CompilationConfig":
         own_dict = self.__dict__
-        other_dict = other.__dict__ if isinstance(other, CompilationConfig) else kwargs
+        # also accept the configs of uplc (the base class), e.g. uplc's OPT_O1_CONFIG
+        other_dict = (
+            other.__dict__
+            if isinstance(other, uplc_compiler_config.CompilationConfig)
+            else kwargs
+        )
         return self.__class__(
             **{
                 k: other_dict.get(k) if other_dict.get(k) is not None else own_dict[k]
